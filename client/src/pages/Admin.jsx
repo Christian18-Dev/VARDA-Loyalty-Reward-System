@@ -12,7 +12,9 @@ import {
   ArrowRightIcon,
   CurrencyDollarIcon,
   DocumentReportIcon,
-  ChatAltIcon
+  ChatAltIcon,
+  SparklesIcon,
+  CheckIcon
 } from '@heroicons/react/outline';
 import { motion, AnimatePresence } from 'framer-motion';
 import ExcelJS from 'exceljs';
@@ -158,6 +160,15 @@ export default function AdminPage() {
   // Add new state for overview polling
   const [isOverviewPolling, setIsOverviewPolling] = useState(false);
 
+  // Party / Event Dinner Auto-Claim states (Admin only)
+  const [autoclaimDate, setAutoclaimDate] = useState(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }));
+  const [autoclaimBatch, setAutoclaimBatch] = useState('');
+  const [autoclaimDays, setAutoclaimDays] = useState(7);
+  const [autoclaimPreview, setAutoclaimPreview] = useState(null);
+  const [isLoadingAutoclaimPreview, setIsLoadingAutoclaimPreview] = useState(false);
+  const [isSubmittingAutoclaim, setIsSubmittingAutoclaim] = useState(false);
+  const [showAutoclaimModal, setShowAutoclaimModal] = useState(false);
+
   // Add new state for cleanup
   const [isCleaningUp, setIsCleaningUp] = useState(false);
   const [cleanupMessage, setCleanupMessage] = useState('');
@@ -209,6 +220,64 @@ export default function AdminPage() {
 
   const token = user.token;
   const baseUrl = import.meta.env.VITE_API_BASE_URL;
+
+  const fetchAutoclaimPreview = async (targetDateOverride = null, batchOverride = null, daysOverride = null) => {
+    if (user.role !== 'admin') return;
+    try {
+      setIsLoadingAutoclaimPreview(true);
+      const d = targetDateOverride !== null ? targetDateOverride : autoclaimDate;
+      const b = batchOverride !== null ? batchOverride : autoclaimBatch;
+      const days = daysOverride !== null ? daysOverride : autoclaimDays;
+      const params = new URLSearchParams();
+      if (d) params.append('targetDate', d);
+      if (b) params.append('batch', b);
+      if (days) params.append('activeDays', days);
+
+      const res = await axios.get(`${baseUrl}/api/admin/bulk-autoclaim-preview?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setAutoclaimPreview(res.data);
+    } catch (err) {
+      console.error('Error fetching bulk autoclaim preview:', err);
+    } finally {
+      setIsLoadingAutoclaimPreview(false);
+    }
+  };
+
+  const handleExecuteAutoclaim = async () => {
+    if (user.role !== 'admin') return;
+    try {
+      setIsSubmittingAutoclaim(true);
+      setError('');
+      setSuccess('');
+      const payload = {
+        targetDate: autoclaimDate,
+        batch: autoclaimBatch || null,
+        activeDays: autoclaimDays
+      };
+      const res = await axios.post(`${baseUrl}/api/admin/bulk-autoclaim-dinner`, payload, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+
+      setSuccess(`🎉 Successfully auto-claimed dinner for ${res.data.newlyAvailedCount} active student(s) on ${res.data.targetDate}! (${res.data.alreadyAvailedCount} were already claimed).`);
+      showStatusMessage('success', `Successfully auto-claimed dinner for ${res.data.newlyAvailedCount} students!`);
+      setShowAutoclaimModal(false);
+      await fetchAutoclaimPreview();
+    } catch (err) {
+      console.error('Error executing bulk autoclaim:', err);
+      const errorMsg = err?.response?.data?.message || 'Error executing dinner auto-claim';
+      setError(errorMsg);
+      showStatusMessage('error', errorMsg);
+    } finally {
+      setIsSubmittingAutoclaim(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'event-autoclaim' && user.role === 'admin') {
+      fetchAutoclaimPreview(autoclaimDate, autoclaimBatch, autoclaimDays);
+    }
+  }, [activeTab, user.role, autoclaimDate, autoclaimBatch, autoclaimDays]);
 
   // Cache management functions
   const isCacheValid = (tabName) => {
@@ -3340,7 +3409,8 @@ export default function AdminPage() {
             { id: 'points-usage', icon: CurrencyDollarIcon, label: 'Points Usage' },
             { id: 'redemption-history', icon: CurrencyDollarIcon, label: 'Redemption History' },
             { id: 'reports', icon: DocumentReportIcon, label: 'Reports' },
-            { id: 'feedback', icon: ChatAltIcon, label: 'Feedback' }
+            { id: 'feedback', icon: ChatAltIcon, label: 'Feedback' },
+            { id: 'event-autoclaim', icon: SparklesIcon, label: 'Party Auto-Claim' }
           ].map(({ id, icon: Icon, label }) => (
             <button
               key={id}
@@ -4454,7 +4524,327 @@ export default function AdminPage() {
             )}
           </motion.div>
         )}
+
+        {/* Party Auto-Claim Tab (Admin Only) */}
+        {activeTab === 'event-autoclaim' && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="space-y-6"
+          >
+            {/* Header Banner */}
+            <div className="bg-gradient-to-r from-purple-700 via-indigo-700 to-purple-900 rounded-2xl shadow-xl p-6 sm:p-8 text-white relative overflow-hidden">
+              <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                <div>
+                  <div className="flex items-center space-x-3 mb-2">
+                    <span className="px-3 py-1 bg-yellow-400/20 text-yellow-300 text-xs font-semibold rounded-full border border-yellow-400/30 flex items-center gap-1">
+                      <SparklesIcon className="w-3.5 h-3.5" /> Special Event Feature
+                    </span>
+                    <span className="px-3 py-1 bg-white/20 text-white text-xs font-semibold rounded-full">
+                      Admin Access Only
+                    </span>
+                  </div>
+                  <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                    Christmas Party Dinner Auto-Claim
+                  </h2>
+                  <p className="mt-1 text-purple-100 max-w-2xl text-sm sm:text-base">
+                    Auto-claim dinner for active students with 1 click. Claims are recorded using each student's real name and ID, and will never overwrite existing claims.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => fetchAutoclaimPreview()}
+                    disabled={isLoadingAutoclaimPreview}
+                    className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white font-medium rounded-xl text-sm transition-all border border-white/20 flex items-center space-x-2"
+                  >
+                    <span>{isLoadingAutoclaimPreview ? 'Refreshing...' : '🔄 Refresh Data'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Controls Filter Bar */}
+            <div className="bg-white rounded-2xl shadow-md p-6 border border-gray-100">
+              <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-4">
+                Configuration & Filters
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
+                    Target Event Date
+                  </label>
+                  <input
+                    type="date"
+                    value={autoclaimDate}
+                    onChange={(e) => setAutoclaimDate(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl border border-gray-300 focus:ring-2 focus:ring-purple-500 focus:border-purple-500 text-sm font-medium"
+                  />
+                  <p className="text-xs text-gray-500 mt-1">Target event date (Defaults to today)</p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
+                    Active Lookback Window
+                  </label>
+                  <select
+                    value={autoclaimDays}
+                    onChange={(e) => setAutoclaimDays(Number(e.target.value))}
+                    className="w-full px-4 py-2.5 rounded-xl border border-gray-300 focus:ring-2 focus:ring-purple-500 focus:border-purple-500 text-sm font-medium"
+                  >
+                    <option value={3}>Last 3 Days (Exact Active ~177-178 students)</option>
+                    <option value={7}>Last 7 Days (Active this week ~179 students)</option>
+                    <option value={14}>Last 14 Days (Active past 2 weeks)</option>
+                    <option value={30}>Last 30 Days (Active past month ~204 students)</option>
+                  </select>
+                  <p className="text-xs text-gray-500 mt-1">Select 3 or 7 days based on party attendance</p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
+                    LIMA Batch (Optional)
+                  </label>
+                  <select
+                    value={autoclaimBatch}
+                    onChange={(e) => setAutoclaimBatch(e.target.value)}
+                    className="w-full px-4 py-2.5 rounded-xl border border-gray-300 focus:ring-2 focus:ring-purple-500 focus:border-purple-500 text-sm font-medium"
+                  >
+                    <option value="">All Batches (B29, B31, B32, B33, etc.)</option>
+                    <option value="B29">Batch 29 only</option>
+                    <option value="B31">Batch 31 only</option>
+                    <option value="B32">Batch 32 only</option>
+                    <option value="B33">Batch 33 only</option>
+                  </select>
+                  <p className="text-xs text-gray-500 mt-1">Filter by specific batch if desired</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Stats Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+              <div className="bg-white rounded-2xl p-6 shadow-md border-l-4 border-indigo-500">
+                <p className="text-sm font-medium text-gray-500">Active Students</p>
+                <p className="text-3xl font-extrabold text-gray-900 mt-2">
+                  {isLoadingAutoclaimPreview ? '...' : (autoclaimPreview?.totalActive ?? 0)}
+                </p>
+                <p className="text-xs text-gray-500 mt-1">Active in last {autoclaimDays} days</p>
+              </div>
+
+              <div className="bg-white rounded-2xl p-6 shadow-md border-l-4 border-emerald-500">
+                <p className="text-sm font-medium text-gray-500">Already Availed Dinner</p>
+                <p className="text-3xl font-extrabold text-emerald-600 mt-2">
+                  {isLoadingAutoclaimPreview ? '...' : (autoclaimPreview?.alreadyAvailedCount ?? 0)}
+                </p>
+                <p className="text-xs text-gray-500 mt-1">For {autoclaimDate}</p>
+              </div>
+
+              <div className="bg-white rounded-2xl p-6 shadow-md border-l-4 border-amber-500">
+                <p className="text-sm font-medium text-gray-500">Ready to Auto-Claim</p>
+                <p className="text-3xl font-extrabold text-amber-600 mt-2">
+                  {isLoadingAutoclaimPreview ? '...' : (autoclaimPreview?.pendingAvailCount ?? 0)}
+                </p>
+                <p className="text-xs text-gray-500 mt-1">Pending dinner claim</p>
+              </div>
+            </div>
+
+            {/* Action Bar */}
+            <div className="bg-white rounded-2xl shadow-md p-6 flex flex-col sm:flex-row items-center justify-between gap-4 border border-gray-100">
+              <div>
+                <h4 className="text-lg font-bold text-gray-900">Execute Party Auto-Claim</h4>
+                <p className="text-sm text-gray-600">
+                  {autoclaimPreview?.pendingAvailCount > 0
+                    ? `Click the button to claim dinner for all ${autoclaimPreview.pendingAvailCount} pending active students.`
+                    : `All ${autoclaimPreview?.alreadyAvailedCount || 0} active students have already availed their dinner for ${autoclaimDate}!`}
+                </p>
+              </div>
+
+              <button
+                onClick={() => setShowAutoclaimModal(true)}
+                disabled={isLoadingAutoclaimPreview || isSubmittingAutoclaim || !autoclaimPreview || autoclaimPreview.pendingAvailCount === 0}
+                className={`px-8 py-3.5 rounded-xl font-bold text-base shadow-lg transition-all flex items-center space-x-3 ${
+                  !autoclaimPreview || autoclaimPreview.pendingAvailCount === 0 || isLoadingAutoclaimPreview
+                    ? 'bg-gray-200 text-gray-400 cursor-not-allowed shadow-none'
+                    : 'bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white hover:shadow-purple-500/25 active:scale-95'
+                }`}
+              >
+                <SparklesIcon className="w-5 h-5" />
+                <span>
+                  {autoclaimPreview?.pendingAvailCount > 0
+                    ? `Auto-Claim Dinner (${autoclaimPreview.pendingAvailCount} Students)`
+                    : 'All Active Students Claimed'}
+                </span>
+              </button>
+            </div>
+
+            {/* Batch Breakdown Pills */}
+            {autoclaimPreview?.batchBreakdown && (
+              <div className="bg-white rounded-2xl shadow-md p-6 border border-gray-100">
+                <h4 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">
+                  Batch Breakdown
+                </h4>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  {Object.entries(autoclaimPreview.batchBreakdown).map(([batchName, counts]) => (
+                    <div key={batchName} className="p-3 bg-gray-50 rounded-xl border border-gray-200/70">
+                      <p className="text-xs font-bold text-gray-600 uppercase">{batchName}</p>
+                      <p className="text-lg font-bold text-gray-900 mt-1">{counts.total} students</p>
+                      <div className="text-xs flex justify-between mt-1 pt-1 border-t border-gray-200">
+                        <span className="text-emerald-600 font-medium">Availed: {counts.availed}</span>
+                        <span className="text-amber-600 font-medium">Pending: {counts.pending}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Students Preview Table */}
+            <div className="bg-white rounded-2xl shadow-md p-6 border border-gray-100">
+              <div className="flex items-center justify-between mb-4">
+                <h4 className="text-base font-bold text-gray-900">
+                  Student List Preview ({autoclaimPreview?.students?.length || 0})
+                </h4>
+                <span className="text-xs text-gray-500">
+                  Showing active students matching selected criteria
+                </span>
+              </div>
+
+              <div className="overflow-x-auto max-h-[420px] overflow-y-auto rounded-xl border border-gray-200">
+                <table className="min-w-full divide-y divide-gray-200 text-sm">
+                  <thead className="bg-gray-50 sticky top-0 z-10">
+                    <tr>
+                      <th className="px-4 py-3 text-left font-semibold text-gray-600">#</th>
+                      <th className="px-4 py-3 text-left font-semibold text-gray-600">Student Name</th>
+                      <th className="px-4 py-3 text-left font-semibold text-gray-600">ID Number</th>
+                      <th className="px-4 py-3 text-left font-semibold text-gray-600">Batch</th>
+                      <th className="px-4 py-3 text-left font-semibold text-gray-600">Status for {autoclaimDate}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 bg-white">
+                    {isLoadingAutoclaimPreview ? (
+                      <tr>
+                        <td colSpan="5" className="text-center py-8 text-gray-500">
+                          Loading preview students...
+                        </td>
+                      </tr>
+                    ) : !autoclaimPreview?.students?.length ? (
+                      <tr>
+                        <td colSpan="5" className="text-center py-8 text-gray-500">
+                          No active students found with these filter criteria.
+                        </td>
+                      </tr>
+                    ) : (
+                      autoclaimPreview.students.map((student, idx) => (
+                        <tr key={student.idNumber} className="hover:bg-gray-50/80">
+                          <td className="px-4 py-2.5 text-gray-400 font-mono text-xs">{idx + 1}</td>
+                          <td className="px-4 py-2.5 font-medium text-gray-900">
+                            {student.firstName} {student.lastName}
+                          </td>
+                          <td className="px-4 py-2.5 text-gray-600 font-mono text-xs">{student.idNumber}</td>
+                          <td className="px-4 py-2.5 text-gray-600">{student.limaBatch || '-'}</td>
+                          <td className="px-4 py-2.5">
+                            {student.alreadyAvailed ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                                <CheckIcon className="w-3.5 h-3.5" /> Availed
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+                                Pending
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </motion.div>
+        )}
       </div>
+
+      {/* Confirmation Modal for Auto-Claim */}
+      <AnimatePresence>
+        {showAutoclaimModal && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 overflow-hidden"
+            >
+              <div className="flex items-center space-x-3 mb-4">
+                <div className="w-12 h-12 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center">
+                  <SparklesIcon className="w-7 h-7" />
+                </div>
+                <div>
+                  <h3 className="text-xl font-bold text-gray-900">Confirm Party Dinner Auto-Claim</h3>
+                  <p className="text-xs text-gray-500">Admin Authorization Required</p>
+                </div>
+              </div>
+
+              <div className="bg-purple-50 rounded-xl p-4 mb-5 border border-purple-100 text-sm space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-gray-600">Target Date:</span>
+                  <span className="font-bold text-gray-900">{autoclaimDate}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-gray-600">Active Students Window:</span>
+                  <span className="font-bold text-gray-900">Last {autoclaimDays} Days</span>
+                </div>
+                {autoclaimBatch && (
+                  <div className="flex justify-between">
+                    <span className="text-gray-600">Batch Filter:</span>
+                    <span className="font-bold text-gray-900">{autoclaimBatch}</span>
+                  </div>
+                )}
+                <div className="flex justify-between pt-2 border-t border-purple-200">
+                  <span className="text-gray-700 font-semibold">Eligible to Auto-Claim:</span>
+                  <span className="font-extrabold text-purple-700 text-base">
+                    {autoclaimPreview?.pendingAvailCount || 0} Students
+                  </span>
+                </div>
+              </div>
+
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-6 text-xs text-amber-800">
+                <p className="font-bold mb-1">⚠️ Important Note:</p>
+                <p>
+                  This will record dinner availment for all pending students on {autoclaimDate} using their own respective names and ID numbers. Students who already claimed will not be affected or duplicated.
+                </p>
+              </div>
+
+              <div className="flex justify-end space-x-3">
+                <button
+                  type="button"
+                  onClick={() => setShowAutoclaimModal(false)}
+                  disabled={isSubmittingAutoclaim}
+                  className="px-5 py-2.5 rounded-xl border border-gray-300 text-gray-700 font-medium hover:bg-gray-100 text-sm transition-all"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExecuteAutoclaim}
+                  disabled={isSubmittingAutoclaim}
+                  className="px-6 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-sm shadow-md transition-all flex items-center space-x-2"
+                >
+                  {isSubmittingAutoclaim ? (
+                    <>
+                      <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                      </svg>
+                      <span>Processing...</span>
+                    </>
+                  ) : (
+                    <span>Confirm & Auto-Claim</span>
+                  )}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
       
       {/* Add Status Modal */}
       <AnimatePresence>

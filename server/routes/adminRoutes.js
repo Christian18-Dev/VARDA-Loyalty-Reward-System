@@ -4,7 +4,7 @@ import { getStats, createReward, getUsers, getClaimedRewards, updateUserRole, up
 import { getBorrowedItems, getBorrowedItemHistory, getReturnedItemHistory, deleteReturnedItem } from '../controllers/borrowedItemController.js';
 import { exportBorrowedItems, exportReturnedItems } from '../controllers/exportController.js';
 import { getFeedbackStats, getFeedbackComments } from '../controllers/feedbackController.js';
-import { triggerSummaryReportEmail } from '../controllers/cashierController.js';
+import { triggerSummaryReportEmail, getBulkAutoclaimPreview, bulkAutoclaimDinner } from '../controllers/cashierController.js';
 
 const router = express.Router();
 
@@ -41,5 +41,9 @@ router.get('/feedback-comments', protect, admin, getFeedbackComments);
 router.post('/verify-admin-code', protect, admin, verifyAdminCode);
 router.post('/trigger-summary-email', protect, admin, triggerSummaryReportEmail);
 router.post('/trigger-daily-summary-email', protect, admin, triggerSummaryReportEmail);
+
+// Party / Event dinner auto-claim routes (Admin only)
+router.get('/bulk-autoclaim-preview', protect, admin, getBulkAutoclaimPreview);
+router.post('/bulk-autoclaim-dinner', protect, admin, bulkAutoclaimDinner);
 
 export default router;

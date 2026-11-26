@@ -41,7 +41,15 @@ const executeWithRetry = async (maxAttempts = 3, delayMs = 15000) => {
   let lastError;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      return await executeDailySummaryEmail();
+      let timer;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Daily summary attempt timed out after 3 minutes')), 180000);
+      });
+      try {
+        return await Promise.race([executeDailySummaryEmail(), timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
     } catch (err) {
       lastError = err;
       console.error(

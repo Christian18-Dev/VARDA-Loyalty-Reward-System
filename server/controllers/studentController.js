@@ -713,6 +713,53 @@ export const claimStudentVoucher = async (req, res) => {
     voucher.claimReason = reason.trim();
     await voucher.save();
 
+    // Also mark in Avail History so claimed breakfast vouchers reflect as availed
+    try {
+      // Find today's meal registration if one exists
+      const existingRegistration = await MealRegistration.findOne({
+        idNumber: user.idNumber,
+        registrationDate: {
+          $gte: windowInfo.windowStartUTC,
+          $lt: windowInfo.windowEndUTC
+        }
+      });
+
+      if (existingRegistration) {
+        existingRegistration.mealsAvailed.breakfast = true;
+        await existingRegistration.save();
+      }
+
+      // Check if an AvailHistory record already exists for breakfast in this window
+      const existingHistory = await AvailHistory.findOne({
+        idNumber: user.idNumber,
+        mealType: 'breakfast',
+        $or: [
+          { registrationDate: { $gte: windowInfo.windowStartUTC, $lt: windowInfo.windowEndUTC } },
+          { availedAt: { $gte: windowInfo.windowStartUTC, $lt: windowInfo.windowEndUTC } }
+        ]
+      });
+
+      if (!existingHistory) {
+        await AvailHistory.create({
+          registrationId: existingRegistration?._id || null,
+          idNumber: user.idNumber,
+          accountID: user.accountID || null,
+          limaBatch: user.limaBatch || null,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          mealType: 'breakfast',
+          availedBy: {
+            idNumber: user.idNumber,
+            name: `${user.firstName} ${user.lastName}`
+          },
+          availedAt: voucher.claimedAt,
+          registrationDate: windowInfo.windowStartUTC
+        });
+      }
+    } catch (historyErr) {
+      console.error('Error logging breakfast voucher to AvailHistory:', historyErr);
+    }
+
     res.json({
       success: true,
       message: 'Breakfast Voucher claimed successfully!',

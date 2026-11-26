@@ -124,7 +124,7 @@ import { apiLimiter, authLimiter } from './config/rateLimits.js';
 
 // Apply rate limiting to all routes
 app.use((req, res, next) => {
-  if (req.path === '/api/cashier/manual-availment' && req.method === 'POST') {
+  if ((req.path === '/api/cashier/manual-availment' || req.path === '/api/admin/bulk-autoclaim-dinner') && req.method === 'POST') {
     return next();
   }
   return apiLimiter(req, res, next);

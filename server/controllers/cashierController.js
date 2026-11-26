@@ -8,6 +8,7 @@ import { getMealSummaryData, buildSummaryExcelWorkbook } from '../utils/summaryR
 import { executeDailySummaryEmail } from '../utils/dailySummaryCron.js';
 import Voucher from '../models/Voucher.js';
 import { syncTodayBreakfastVouchers, getTodayBreakfastVoucherWindow } from '../utils/breakfastVoucherService.js';
+import { getBulkAutoclaimPreview as fetchBulkAutoclaimPreview, executeBulkAutoclaimDinner } from '../utils/bulkAutoclaimService.js';
 
 const computeMealWindowUTC = (inputDate) => {
   const now = inputDate instanceof Date ? inputDate : new Date(inputDate);
@@ -700,5 +701,60 @@ export const getBreakfastVouchers = async (req, res) => {
   } catch (error) {
     console.error('Error fetching breakfast vouchers:', error);
     res.status(500).json({ message: 'Failed to fetch breakfast vouchers' });
+  }
+};
+
+// Get bulk autoclaim preview for dinner (Admin only)
+export const getBulkAutoclaimPreview = async (req, res) => {
+  try {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Access denied. Only admin role can access this endpoint.' });
+    }
+
+    const { targetDate, batch, activeDays } = req.query;
+    const todayPH = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+    const preview = await fetchBulkAutoclaimPreview({
+      targetDate: targetDate || todayPH,
+      batch: batch || null,
+      activeDays: activeDays ? parseInt(activeDays) : 7
+    });
+
+    res.json({
+      success: true,
+      ...preview
+    });
+  } catch (error) {
+    console.error('Error fetching bulk autoclaim preview:', error);
+    res.status(500).json({ message: error.message || 'Server error' });
+  }
+};
+
+// Execute bulk autoclaim for dinner (Admin only)
+export const bulkAutoclaimDinner = async (req, res) => {
+  try {
+    if (req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Access denied. Only admin role can access this endpoint.' });
+    }
+
+    const { targetDate, batch, activeDays, dryRun } = req.body;
+    const todayPH = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+    const result = await executeBulkAutoclaimDinner({
+      targetDate: targetDate || todayPH,
+      batch: batch || null,
+      activeDays: activeDays ? parseInt(activeDays) : 7,
+      availedBy: {
+        idNumber: req.user.idNumber || 'AUTOCLAIM',
+        name: req.user.firstName ? `${req.user.firstName} ${req.user.lastName}` : 'Event Auto-Claim'
+      },
+      dryRun: Boolean(dryRun)
+    });
+
+    res.json({
+      success: true,
+      ...result
+    });
+  } catch (error) {
+    console.error('Error executing bulk dinner autoclaim:', error);
+    res.status(500).json({ message: error.message || 'Server error' });
   }
 };

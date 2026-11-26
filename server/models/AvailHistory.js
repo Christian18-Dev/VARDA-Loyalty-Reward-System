@@ -4,7 +4,8 @@ const availHistorySchema = new mongoose.Schema({
   registrationId: { 
     type: mongoose.Schema.Types.ObjectId, 
     ref: 'MealRegistration', 
-    required: true 
+    required: false,
+    default: null
   },
   idNumber: { type: String, required: true },
   accountID: { type: Number },

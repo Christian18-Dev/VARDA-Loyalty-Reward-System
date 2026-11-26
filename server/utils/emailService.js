@@ -10,6 +10,9 @@ const createTransporter = () => {
 
   return nodemailer.createTransport({
     service: 'gmail', // You can change this to other services like 'outlook', 'yahoo', etc.
+    connectionTimeout: 20000,
+    greetingTimeout: 20000,
+    socketTimeout: 60000,
     auth: {
       user: process.env.EMAIL_USER, // Your email address
       pass: process.env.EMAIL_PASSWORD // Your email password or app password
