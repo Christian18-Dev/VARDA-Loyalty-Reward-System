@@ -396,23 +396,6 @@ export const registerMeals = async (req, res) => {
       status: 'active'
     });
 
-    const hour = philNow.getHours();
-    const minute = philNow.getMinutes();
-    const currentMinutes = (hour * 60) + minute;
-
-    const breakfastStart = 5 * 60;
-    const breakfastEnd = 10 * 60;
-    const lunchStart = 10 * 60;
-    const lunchEnd = 14 * 60;
-    const dinnerStart = 14 * 60;
-    const dinnerEnd = 22 * 60;
-
-    const allowedMeals = {
-      breakfast: currentMinutes >= breakfastStart && currentMinutes < breakfastEnd,
-      lunch: currentMinutes >= lunchStart && currentMinutes < lunchEnd,
-      dinner: currentMinutes >= dinnerStart && currentMinutes < dinnerEnd
-    };
-
     if (existingRegistration) {
       const previousMealsAvailed = {
         breakfast: existingRegistration.mealsAvailed?.breakfast || false,
@@ -420,22 +403,13 @@ export const registerMeals = async (req, res) => {
         dinner: existingRegistration.mealsAvailed?.dinner || false
       };
 
-      // Only validate time windows for meals that are being newly availed
-      // (i.e., selected now but not previously availed).
+      // Check that at least one new meal is being availed
       const selectedMeals = ['breakfast', 'lunch', 'dinner'].filter((mealType) => !!(meals?.[mealType]));
       const mealsToValidate = selectedMeals.filter((mealType) => !previousMealsAvailed[mealType]);
 
       if (mealsToValidate.length === 0) {
         return res.status(400).json({
           message: 'No new meals selected to avail.'
-        });
-      }
-
-      const invalidSelections = mealsToValidate.filter((mealType) => !allowedMeals[mealType]);
-
-      if (invalidSelections.length > 0) {
-        return res.status(400).json({
-          message: `You can only claim meals during these PH time windows: Breakfast 5:00 AM–10:00 AM, Lunch 10:00 AM–2:00 PM, Dinner 2:00 PM–10:00 PM. Invalid selection(s): ${invalidSelections.join(', ')}.`
         });
       }
 
@@ -481,16 +455,6 @@ export const registerMeals = async (req, res) => {
         success: true,
         message: 'Meal registration updated successfully',
         registration: existingRegistration
-      });
-    }
-
-    // New registration: validate all selected meals
-    const selectedMeals = ['breakfast', 'lunch', 'dinner'].filter((mealType) => !!(meals?.[mealType]));
-    const invalidSelections = selectedMeals.filter((mealType) => !allowedMeals[mealType]);
-
-    if (invalidSelections.length > 0) {
-      return res.status(400).json({
-        message: `You can only claim meals during these PH time windows: Breakfast 5:00 AM–10:00 AM, Lunch 10:00 AM–2:00 PM, Dinner 2:00 PM–10:00 PM. Invalid selection(s): ${invalidSelections.join(', ')}.`
       });
     }
 
@@ -655,118 +619,7 @@ export const getStudentVouchers = async (req, res) => {
 };
 
 export const claimStudentVoucher = async (req, res) => {
-  try {
-    const user = req.user;
-    if (user.university !== 'lima') {
-      return res.status(403).json({
-        message: 'Breakfast vouchers are only available for LIMA students'
-      });
-    }
-
-    const { reason } = req.body;
-    if (!reason || typeof reason !== 'string' || !reason.trim()) {
-      return res.status(400).json({
-        message: 'Please provide a valid reason for claiming your breakfast voucher.'
-      });
-    }
-
-    await syncTodayBreakfastVouchers();
-    const windowInfo = getTodayBreakfastVoucherWindow();
-
-    if (!windowInfo.isAfterBreakfastCutoff) {
-      return res.status(400).json({
-        message: 'Breakfast vouchers are only issued after the 10:00 AM PH breakfast window ends.'
-      });
-    }
-
-    const voucher = await Voucher.findOne({
-      idNumber: user.idNumber,
-      mealDate: windowInfo.mealDate,
-      voucherType: 'unclaimed_breakfast'
-    });
-
-    if (!voucher) {
-      return res.status(404).json({
-        message: 'No Unclaimed Breakfast Voucher found for today.'
-      });
-    }
-
-    if (voucher.status === 'claimed') {
-      return res.status(400).json({
-        message: 'This Breakfast Voucher has already been claimed.',
-        voucher
-      });
-    }
-
-    if (!windowInfo.isBeforeVoucherExpiry || voucher.status === 'expired' || new Date() >= new Date(voucher.expiresAt)) {
-      if (voucher.status !== 'expired') {
-        voucher.status = 'expired';
-        await voucher.save();
-      }
-      return res.status(400).json({
-        message: 'This Breakfast Voucher expired at 12:00 PM PH time today.'
-      });
-    }
-
-    voucher.status = 'claimed';
-    voucher.claimedAt = new Date();
-    voucher.claimReason = reason.trim();
-    await voucher.save();
-
-    // Also mark in Avail History so claimed breakfast vouchers reflect as availed
-    try {
-      // Find today's meal registration if one exists
-      const existingRegistration = await MealRegistration.findOne({
-        idNumber: user.idNumber,
-        registrationDate: {
-          $gte: windowInfo.windowStartUTC,
-          $lt: windowInfo.windowEndUTC
-        }
-      });
-
-      if (existingRegistration) {
-        existingRegistration.mealsAvailed.breakfast = true;
-        await existingRegistration.save();
-      }
-
-      // Check if an AvailHistory record already exists for breakfast in this window
-      const existingHistory = await AvailHistory.findOne({
-        idNumber: user.idNumber,
-        mealType: 'breakfast',
-        $or: [
-          { registrationDate: { $gte: windowInfo.windowStartUTC, $lt: windowInfo.windowEndUTC } },
-          { availedAt: { $gte: windowInfo.windowStartUTC, $lt: windowInfo.windowEndUTC } }
-        ]
-      });
-
-      if (!existingHistory) {
-        await AvailHistory.create({
-          registrationId: existingRegistration?._id || null,
-          idNumber: user.idNumber,
-          accountID: user.accountID || null,
-          limaBatch: user.limaBatch || null,
-          firstName: user.firstName,
-          lastName: user.lastName,
-          mealType: 'breakfast',
-          availedBy: {
-            idNumber: user.idNumber,
-            name: `${user.firstName} ${user.lastName}`
-          },
-          availedAt: voucher.claimedAt,
-          registrationDate: windowInfo.windowStartUTC
-        });
-      }
-    } catch (historyErr) {
-      console.error('Error logging breakfast voucher to AvailHistory:', historyErr);
-    }
-
-    res.json({
-      success: true,
-      message: 'Breakfast Voucher claimed successfully!',
-      voucher
-    });
-  } catch (error) {
-    console.error('Error claiming student voucher:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
+  return res.status(410).json({
+    message: 'Late breakfast vouchers are disabled. You can claim breakfast anytime in Meal Registration.'
+  });
 };

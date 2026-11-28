@@ -210,10 +210,10 @@ export default function StudentPage() {
     }
   }, [user?.university, user?.limaBatch]);
 
-  // Show news popup on login for LIMA students
+  // Show Christmas Voucher news popup on login for LIMA students
   useEffect(() => {
     if (user?.university === 'lima' && user?.limaBatch) {
-      const seenKey = `voucher_news_seen_${user._id || user.idNumber || 'lima'}`;
+      const seenKey = `christmas_voucher_news_seen_${user._id || user.idNumber || 'lima'}`;
       const hasSeen = sessionStorage.getItem(seenKey);
       if (!hasSeen) {
         setShowVoucherNewsModal(true);
@@ -221,12 +221,12 @@ export default function StudentPage() {
     }
   }, [user?.university, user?.limaBatch, user?._id, user?.idNumber]);
 
-  const handleDismissVoucherNews = (navigateVouchers = false) => {
-    const seenKey = `voucher_news_seen_${user?._id || user?.idNumber || 'lima'}`;
+  const handleDismissVoucherNews = (navigateMealRegistration = false) => {
+    const seenKey = `christmas_voucher_news_seen_${user?._id || user?.idNumber || 'lima'}`;
     sessionStorage.setItem(seenKey, 'true');
     setShowVoucherNewsModal(false);
-    if (navigateVouchers) {
-      setCurrentPage('lima-vouchers');
+    if (navigateMealRegistration) {
+      setCurrentPage('lima-meal-registration');
     }
   };
 
@@ -331,12 +331,6 @@ export default function StudentPage() {
       setIsLoadingVoucher(false);
     }
   }, [baseUrl, token, user?.university]);
-
-  useEffect(() => {
-    if (user?.university === 'lima') {
-      fetchStudentVouchers();
-    }
-  }, [user?.university, fetchStudentVouchers]);
 
   useEffect(() => {
     if (currentPage === 'lima-vouchers') {
@@ -510,44 +504,6 @@ export default function StudentPage() {
 
   // Submit meal registration
   const handleMealRegistrationSubmit = async () => {
-    const getPhilippinesCurrentMinutes = () => {
-      const parts = new Intl.DateTimeFormat('en-US', {
-        timeZone: 'Asia/Manila',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false
-      }).formatToParts(new Date());
-
-      const hourPart = parts.find(p => p.type === 'hour')?.value;
-      const minutePart = parts.find(p => p.type === 'minute')?.value;
-      const hour = parseInt(hourPart || '0', 10);
-      const minute = parseInt(minutePart || '0', 10);
-      return (hour * 60) + minute;
-    };
-
-    const getMealWindow = (mealType) => {
-      switch (mealType) {
-        case 'breakfast':
-          return { start: 5 * 60, end: 10 * 60, label: '5:00 AM – 10:00 AM' };
-        case 'lunch':
-          return { start: 10 * 60, end: 14 * 60, label: '10:00 AM – 2:00 PM' };
-        case 'dinner':
-          return { start: 14 * 60, end: 22 * 60, label: '2:00 PM – 10:00 PM' };
-        default:
-          return null;
-      }
-    };
-
-    const showNextInvalidMealModal = (queue) => {
-      if (!queue || queue.length === 0) return;
-      const mealType = queue[0];
-      const window = getMealWindow(mealType);
-      const title = mealType.charAt(0).toUpperCase() + mealType.slice(1);
-      setMealTimeWindowTitle(`${title} Timeframe`);
-      setMealTimeWindowBody(`You can only avail ${title} during ${window?.label}.`);
-      setShowMealTimeWindowModal(true);
-    };
-
     // Validate only meals the student is trying to newly avail (exclude already availed meals)
     const mealsToValidate = {
       breakfast: !!(mealRegistration.breakfast && !mealsAvailed.breakfast),
@@ -569,20 +525,6 @@ export default function StudentPage() {
         type: 'error',
         text: 'Please select at least one meal (Breakfast, Lunch, or Dinner)'
       });
-      return;
-    }
-
-    const currentMinutesPH = getPhilippinesCurrentMinutes();
-    const selectedMeals = ['breakfast', 'lunch', 'dinner'].filter((mealType) => !!mealsToValidate?.[mealType]);
-    const invalidSelections = selectedMeals.filter((mealType) => {
-      const window = getMealWindow(mealType);
-      if (!window) return false;
-      return !(currentMinutesPH >= window.start && currentMinutesPH < window.end);
-    });
-
-    if (invalidSelections.length > 0) {
-      setInvalidMealQueue(invalidSelections);
-      showNextInvalidMealModal(invalidSelections);
       return;
     }
 
@@ -619,26 +561,6 @@ export default function StudentPage() {
       }
     } catch (error) {
       console.error('Error submitting meal registration:', error);
-
-      const serverMessage = error.response?.data?.message;
-      if (typeof serverMessage === 'string' && serverMessage.includes('Invalid selection(s):')) {
-        const invalidPart = serverMessage.split('Invalid selection(s):')[1];
-        const invalidMeals = (invalidPart || '')
-          .replace('.', '')
-          .split(',')
-          .map(s => s.trim())
-          .filter(Boolean);
-        if (invalidMeals.length > 0) {
-          setInvalidMealQueue(invalidMeals);
-          const mealType = invalidMeals[0];
-          const window = getMealWindow(mealType);
-          const title = mealType.charAt(0).toUpperCase() + mealType.slice(1);
-          setMealTimeWindowTitle(`${title} Timeframe`);
-          setMealTimeWindowBody(`You can only avail ${title} during ${window?.label}.`);
-          setShowMealTimeWindowModal(true);
-          return;
-        }
-      }
 
       setMealRegistrationMessage({
         type: 'error',
@@ -1069,7 +991,7 @@ export default function StudentPage() {
           </motion.div>
         )}
 
-        {/* Voucher News Announcement Modal */}
+        {/* VARDA NSA Christmas Voucher News Announcement Modal */}
         {showVoucherNewsModal && user?.university === 'lima' && (
           <motion.div
             className="fixed inset-0 z-[120] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto"
@@ -1078,14 +1000,14 @@ export default function StudentPage() {
             exit={{ opacity: 0 }}
           >
             <motion.div
-              className="relative w-full max-w-lg bg-[#1e293b] rounded-2xl sm:rounded-3xl shadow-2xl border-2 border-amber-500/80 overflow-hidden text-left my-auto"
+              className="relative w-full max-w-lg bg-[#1e293b] rounded-2xl sm:rounded-3xl shadow-2xl border-2 border-red-500/80 overflow-hidden text-left my-auto"
               initial={{ scale: 0.9, opacity: 0, y: 20 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.9, opacity: 0, y: 20 }}
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
             >
               {/* Header Banner */}
-              <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 p-4 sm:p-5 text-white relative">
+              <div className="bg-gradient-to-r from-red-700 via-red-600 to-emerald-700 p-4 sm:p-5 text-white relative">
                 <button
                   type="button"
                   onClick={() => handleDismissVoucherNews(false)}
@@ -1094,70 +1016,82 @@ export default function StudentPage() {
                 >
                   ✕
                 </button>
-                <div className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full bg-white/20 text-white text-[11px] font-extrabold uppercase tracking-wider backdrop-blur-sm mb-2">
-                  <span>✨ New Feature</span>
+                <div className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full bg-white/20 text-amber-200 text-[11px] font-extrabold uppercase tracking-wider backdrop-blur-sm mb-2">
+                  <span>🎄 Holiday Announcement</span>
                 </div>
-                <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white flex items-center space-x-2">
-                  <span>🎟️ Breakfast Voucher</span>
+                <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white">
+                  ₱300 VARDA NSA Christmas Voucher
                 </h3>
-                <p className="text-xs sm:text-sm text-orange-100 mt-1">
-                  Missed regular breakfast? Here is how your voucher works:
+                <p className="text-xs sm:text-sm text-amber-100 font-semibold mt-1">
+                  We add 9% on your budget! Enjoy Varda products.
                 </p>
               </div>
 
-              {/* Body Content / Instructions */}
-              <div className="p-4 sm:p-6 space-y-3 sm:space-y-3.5 max-h-[60vh] overflow-y-auto">
-                {/* Step 1 */}
-                <div className="flex items-start space-x-3 bg-slate-800/80 p-3 sm:p-3.5 rounded-xl border border-gray-700/60">
-                  <div className="flex-shrink-0 w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-amber-500/20 text-amber-400 font-bold flex items-center justify-center text-sm border border-amber-500/30">
-                    1
+              {/* Body Content */}
+              <div className="p-4 sm:p-6 space-y-3.5 max-h-[60vh] overflow-y-auto">
+                {/* Meal Allocation Breakdown */}
+                <div className="grid grid-cols-3 gap-2 sm:gap-3">
+                  <div className="bg-slate-800/90 border border-emerald-500/40 rounded-xl p-2.5 text-center">
+                    <p className="text-base sm:text-lg font-black text-amber-400">₱100</p>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">Breakfast</p>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <h4 className="text-xs sm:text-sm font-bold text-gray-100">
-                      Auto-Issued at 10:00 AM
-                    </h4>
-                    <p className="text-xs text-gray-300 mt-0.5 leading-relaxed">
-                      If you missed claiming breakfast during regular hours (5:00 AM – 10:00 AM PH), your unclaimed voucher is automatically available at <strong>10:00 AM</strong>.
-                    </p>
+                  <div className="bg-slate-800/90 border border-emerald-500/40 rounded-xl p-2.5 text-center">
+                    <p className="text-base sm:text-lg font-black text-amber-400">₱100</p>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">Lunch</p>
                   </div>
-                </div>
-
-                {/* Step 2 */}
-                <div className="flex items-start space-x-3 bg-slate-800/80 p-3 sm:p-3.5 rounded-xl border border-gray-700/60">
-                  <div className="flex-shrink-0 w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-orange-500/20 text-orange-400 font-bold flex items-center justify-center text-sm border border-orange-500/30">
-                    2
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <h4 className="text-xs sm:text-sm font-bold text-gray-100">
-                      Claim Only in Dorm 2 (Until 12:00 PM)
-                    </h4>
-                    <p className="text-xs text-gray-300 mt-0.5 leading-relaxed">
-                      Late breakfast vouchers can <strong>only be claimed in Dorm 2</strong> until <strong>12:00 PM (Noon) PH today</strong>. Unclaimed vouchers expire at noon and do not roll over.
-                    </p>
+                  <div className="bg-slate-800/90 border border-emerald-500/40 rounded-xl p-2.5 text-center">
+                    <p className="text-base sm:text-lg font-black text-amber-400">₱100</p>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">Dinner</p>
                   </div>
                 </div>
 
-                {/* Step 3 */}
-                <div className="flex items-start space-x-3 bg-slate-800/80 p-3 sm:p-3.5 rounded-xl border border-gray-700/60">
-                  <div className="flex-shrink-0 w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center text-sm border border-emerald-500/30">
-                    3
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <h4 className="text-xs sm:text-sm font-bold text-gray-100">
-                      Tap Claim, Enter Reason & Show to Staff
-                    </h4>
-                    <p className="text-xs text-gray-300 mt-0.5 leading-relaxed">
-                      Go to the <strong>Voucher</strong> tab, tap <strong>Claim Voucher</strong>, enter your valid reason, and present your voucher Code or Account ID to the Dorm 2 cashier.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Policy Notice */}
-                <div className="p-3 rounded-xl bg-amber-950/60 border border-amber-500/50 text-left">
-                  <p className="text-xs text-amber-200/90 leading-relaxed">
-                    <strong className="text-amber-400 font-semibold block mb-0.5">⚠️ Notes:</strong>
-                    The voucher can only be claimed in dorm 2. Late breakfast vouchers are for students with valid reasons only. We kindly encourage responsible use of this privilege.
+                {/* Healthy Menu Highlight */}
+                <div className="px-3 py-2 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-center">
+                  <p className="text-xs font-bold text-emerald-300 uppercase tracking-wide">
+                    🥗 The Healthy Menu Is The Priority Still
                   </p>
+                </div>
+
+                {/* Mechanics */}
+                <div className="bg-slate-800/80 p-3.5 rounded-xl border border-gray-700/60">
+                  <h4 className="text-xs sm:text-sm font-extrabold text-amber-400 uppercase tracking-wider mb-2">
+                    Mechanics — Get Your Availment
+                  </h4>
+                  <ul className="space-y-1.5 text-xs text-gray-200 leading-relaxed">
+                    <li className="flex items-start gap-2">
+                      <span className="text-emerald-400 font-bold">✓</span>
+                      <span>Use this voucher to avail your meal budget.</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="text-emerald-400 font-bold">✓</span>
+                      <span>It may be used for breakfast, lunch, and dinner allocations.</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="text-emerald-400 font-bold">✓</span>
+                      <span>Cashiers should record each availment properly.</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="text-emerald-400 font-bold">✓</span>
+                      <span>Any amount beyond the remaining balance must be paid in cash.</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="text-emerald-400 font-bold">✓</span>
+                      <span>Healthy menu choices remain the priority.</span>
+                    </li>
+                  </ul>
+                </div>
+
+                {/* Terms & Conditions */}
+                <div className="p-3.5 rounded-xl bg-red-950/40 border border-red-500/40 text-left">
+                  <h4 className="text-xs sm:text-sm font-extrabold text-red-300 uppercase tracking-wider mb-2">
+                    Terms &amp; Conditions
+                  </h4>
+                  <ul className="space-y-1 text-xs text-red-100/90 leading-relaxed list-disc list-inside">
+                    <li>Not convertible to cash.</li>
+                    <li>Valid only at Varda Cafeteria branches.</li>
+                    <li>Valid until stated expiry.</li>
+                    <li>Lost or damaged vouchers will not be replaced.</li>
+                  </ul>
                 </div>
               </div>
 
@@ -1175,14 +1109,15 @@ export default function StudentPage() {
                   whileTap={{ scale: 0.98 }}
                   type="button"
                   onClick={() => handleDismissVoucherNews(true)}
-                  className="w-full sm:flex-1 py-2.5 px-4 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-md transition text-center"
+                  className="w-full sm:flex-1 py-2.5 px-4 bg-gradient-to-r from-red-600 to-emerald-600 hover:from-red-700 hover:to-emerald-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-md transition text-center"
                 >
-                  View Voucher →
+                  Go to Meal Registration →
                 </motion.button>
               </div>
             </motion.div>
           </motion.div>
         )}
+
         {/* Voucher Claim Reason Modal */}
         {showClaimReasonModal && (
           <motion.div
@@ -1494,34 +1429,17 @@ export default function StudentPage() {
               </motion.button>
 
               {user.university === 'lima' && (
-                <>
-                  <motion.button
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    onClick={() => setCurrentPage('lima-meal-registration')}
-                    className="flex flex-col items-center p-3 sm:p-4 bg-gradient-to-br from-orange-100 via-orange-200 to-orange-100 rounded-lg sm:rounded-xl shadow-md hover:shadow-lg transition-all border border-gray-200 min-h-[80px] sm:min-h-[100px]"
-                  >
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 sm:h-8 sm:w-8 text-orange-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
-                    </svg>
-                    <span className="mt-1.5 sm:mt-2 font-medium text-black text-sm sm:text-base">LIMA - Meal Registration</span>
-                  </motion.button>
-
-                  <motion.button
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    onClick={() => setCurrentPage('lima-vouchers')}
-                    className="relative flex flex-col items-center p-3 sm:p-4 bg-gradient-to-br from-amber-100 via-yellow-200 to-orange-100 rounded-lg sm:rounded-xl shadow-md hover:shadow-lg transition-all border border-amber-300 min-h-[80px] sm:min-h-[100px]"
-                  >
-                    {todayVoucher?.status === 'unclaimed' && (
-                      <span className="absolute -top-2 -right-2 px-2 py-0.5 bg-red-600 text-white text-[10px] font-bold rounded-full shadow animate-bounce">
-                        1 NEW
-                      </span>
-                    )}
-                    <TicketIcon className="h-6 w-6 sm:h-8 sm:w-8 text-amber-600" />
-                    <span className="mt-1.5 sm:mt-2 font-medium text-black text-sm sm:text-base">Voucher</span>
-                  </motion.button>
-                </>
+                <motion.button
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => setCurrentPage('lima-meal-registration')}
+                  className="flex flex-col items-center p-3 sm:p-4 bg-gradient-to-br from-orange-100 via-orange-200 to-orange-100 rounded-lg sm:rounded-xl shadow-md hover:shadow-lg transition-all border border-gray-200 min-h-[80px] sm:min-h-[100px]"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 sm:h-8 sm:w-8 text-orange-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
+                  </svg>
+                  <span className="mt-1.5 sm:mt-2 font-medium text-black text-sm sm:text-base">LIMA - Meal Registration</span>
+                </motion.button>
               )}
             </div>
 
