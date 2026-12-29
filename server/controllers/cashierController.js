@@ -7,6 +7,7 @@ import AvailHistory from '../models/AvailHistory.js';
 import { getMealSummaryData, buildSummaryExcelWorkbook } from '../utils/summaryReportService.js';
 import { executeDailySummaryEmail } from '../utils/dailySummaryCron.js';
 import Voucher from '../models/Voucher.js';
+import MealVoucherClaim from '../models/MealVoucherClaim.js';
 import { syncTodayBreakfastVouchers, getTodayBreakfastVoucherWindow } from '../utils/breakfastVoucherService.js';
 import { getBulkAutoclaimPreview as fetchBulkAutoclaimPreview, executeBulkAutoclaimDinner } from '../utils/bulkAutoclaimService.js';
 
@@ -701,6 +702,136 @@ export const getBreakfastVouchers = async (req, res) => {
   } catch (error) {
     console.error('Error fetching breakfast vouchers:', error);
     res.status(500).json({ message: 'Failed to fetch breakfast vouchers' });
+  }
+};
+
+// Get Daily Meal Vouchers (Breakfast ₱75 / Lunch ₱100 / Dinner ₱100) history for Cashier Lima / Admin
+export const getMealVouchers = async (req, res) => {
+  try {
+    if (req.user.role !== 'cashierlima' && req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Access denied. Authorized roles only.' });
+    }
+
+    const windowInfo = getTodayBreakfastVoucherWindow();
+    const todayMealDate = windowInfo.mealDate;
+    const todayCode = Number(String(todayMealDate).slice(8, 10));
+
+    const { mealDate, startDate, endDate, mealType, limaBatch, search } = req.query;
+
+    const query = {};
+    if (startDate && endDate) {
+      query.mealDate = { $gte: startDate, $lte: endDate };
+    } else if (startDate) {
+      query.mealDate = { $gte: startDate };
+    } else if (endDate) {
+      query.mealDate = { $lte: endDate };
+    } else if (mealDate && mealDate !== 'all') {
+      query.mealDate = mealDate;
+    } else if (!mealDate) {
+      query.mealDate = todayMealDate;
+    }
+
+    if (limaBatch && ['B29', 'B31', 'B32', 'B33'].includes(limaBatch)) {
+      query.limaBatch = limaBatch;
+    }
+
+    const claims = await MealVoucherClaim.find(query)
+      .sort({ mealDate: -1, claimedAt: -1 })
+      .lean();
+
+    // Group claims per (student idNumber + mealDate) so staff can check Breakfast, Lunch & Dinner at a glance
+    const groupedMap = new Map();
+    for (const c of claims) {
+      const key = `${c.mealDate}__${c.idNumber}`;
+      if (!groupedMap.has(key)) {
+        const fullName = `${c.lastName || ''}, ${c.firstName || ''}`.replace(/^,\s*|,\s*$/g, '').trim() || c.idNumber;
+        groupedMap.set(key, {
+          key,
+          mealDate: c.mealDate,
+          idNumber: c.idNumber,
+          accountID: c.accountID || null,
+          limaBatch: c.limaBatch || null,
+          firstName: c.firstName || '',
+          lastName: c.lastName || '',
+          studentName: fullName,
+          breakfast: { claimed: false, amount: 75, claimedAt: null },
+          lunch: { claimed: false, amount: 100, claimedAt: null },
+          dinner: { claimed: false, amount: 100, claimedAt: null },
+          totalAmount: 0,
+          lastClaimedAt: c.claimedAt || null
+        });
+      }
+      const row = groupedMap.get(key);
+      if (row[c.mealType]) {
+        row[c.mealType] = {
+          claimed: true,
+          amount: c.amount,
+          claimedAt: c.claimedAt
+        };
+        row.totalAmount += Number(c.amount) || 0;
+      }
+      if (c.claimedAt && (!row.lastClaimedAt || new Date(c.claimedAt) > new Date(row.lastClaimedAt))) {
+        row.lastClaimedAt = c.claimedAt;
+      }
+    }
+
+    let rows = Array.from(groupedMap.values());
+
+    if (mealType && ['breakfast', 'lunch', 'dinner'].includes(mealType)) {
+      rows = rows.filter((r) => r[mealType]?.claimed);
+    }
+
+    if (search && search.trim()) {
+      const q = search.trim().toLowerCase();
+      rows = rows.filter((r) => {
+        const nameMatch = (r.studentName || '').toLowerCase().includes(q);
+        const firstLastMatch = `${r.firstName} ${r.lastName}`.toLowerCase().includes(q);
+        const idMatch = (r.idNumber || '').toLowerCase().includes(q);
+        const accMatch = r.accountID ? String(r.accountID).includes(q) : false;
+        return nameMatch || firstLastMatch || idMatch || accMatch;
+      });
+    }
+
+    rows.sort((a, b) => {
+      if (a.mealDate !== b.mealDate) {
+        return (b.mealDate || '').localeCompare(a.mealDate || '');
+      }
+      return new Date(b.lastClaimedAt || 0) - new Date(a.lastClaimedAt || 0);
+    });
+
+    const summary = rows.reduce(
+      (acc, r) => {
+        if (r.breakfast.claimed) {
+          acc.breakfastCount += 1;
+          acc.totalClaims += 1;
+          acc.totalAmount += r.breakfast.amount;
+        }
+        if (r.lunch.claimed) {
+          acc.lunchCount += 1;
+          acc.totalClaims += 1;
+          acc.totalAmount += r.lunch.amount;
+        }
+        if (r.dinner.claimed) {
+          acc.dinnerCount += 1;
+          acc.totalClaims += 1;
+          acc.totalAmount += r.dinner.amount;
+        }
+        return acc;
+      },
+      { totalStudents: rows.length, totalClaims: 0, totalAmount: 0, breakfastCount: 0, lunchCount: 0, dinnerCount: 0 }
+    );
+
+    res.json({
+      success: true,
+      mealDate: mealDate || todayMealDate,
+      todayMealDate,
+      todayCode,
+      summary,
+      rows
+    });
+  } catch (error) {
+    console.error('Error fetching meal vouchers:', error);
+    res.status(500).json({ message: 'Failed to fetch meal vouchers' });
   }
 };
 

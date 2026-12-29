@@ -69,6 +69,24 @@ export default function CashierPage() {
   const [voucherEndDate, setVoucherEndDate] = useState('');
   const [voucherSearchTerm, setVoucherSearchTerm] = useState('');
   const [isLoadingVouchers, setIsLoadingVouchers] = useState(false);
+  const [mealVoucherRows, setMealVoucherRows] = useState([]);
+  const [mealVoucherSummary, setMealVoucherSummary] = useState({
+    totalStudents: 0,
+    totalClaims: 0,
+    totalAmount: 0,
+    breakfastCount: 0,
+    lunchCount: 0,
+    dinnerCount: 0
+  });
+  const [mealVoucherTodayCode, setMealVoucherTodayCode] = useState(null);
+  const [mealVoucherDateMode, setMealVoucherDateMode] = useState('today'); // 'today' | 'all' | 'range'
+  const [mealVoucherStartDate, setMealVoucherStartDate] = useState('');
+  const [mealVoucherEndDate, setMealVoucherEndDate] = useState('');
+  const [mealVoucherMealFilter, setMealVoucherMealFilter] = useState('');
+  const [mealVoucherBatchFilter, setMealVoucherBatchFilter] = useState('');
+  const [mealVoucherSearch, setMealVoucherSearch] = useState('');
+  const [mealVoucherPage, setMealVoucherPage] = useState(1);
+  const [isLoadingMealVouchers, setIsLoadingMealVouchers] = useState(false);
   const [availHistoryPagination, setAvailHistoryPagination] = useState({
     currentPage: 1,
     totalPages: 1,
@@ -304,17 +322,82 @@ export default function CashierPage() {
     }
   };
 
-  // Set up polling for rewards tab
+  // Set up polling for rewards tab (non-LIMA cashiers)
   useEffect(() => {
     let pollInterval;
-    if (activeTab === 'rewards') {
+    if (activeTab === 'rewards' && user.role !== 'cashierlima') {
       fetchClaimed();
       pollInterval = setInterval(fetchClaimed, 120000);
     }
     return () => {
       if (pollInterval) clearInterval(pollInterval);
     };
-  }, [activeTab, token]);
+  }, [activeTab, token, user.role]);
+
+  // Fetch daily meal voucher claims (Breakfast / Lunch / Dinner) for LIMA staff
+  const fetchMealVouchers = async () => {
+    if (user.role !== 'cashierlima') return;
+    try {
+      setIsLoadingMealVouchers(true);
+      const params = new URLSearchParams();
+      if (mealVoucherDateMode === 'all') {
+        params.append('mealDate', 'all');
+      } else if (mealVoucherStartDate || mealVoucherEndDate) {
+        if (mealVoucherStartDate) params.append('startDate', mealVoucherStartDate);
+        if (mealVoucherEndDate) params.append('endDate', mealVoucherEndDate);
+      }
+      if (mealVoucherMealFilter) params.append('mealType', mealVoucherMealFilter);
+      if (mealVoucherBatchFilter) params.append('limaBatch', mealVoucherBatchFilter);
+      if (mealVoucherSearch.trim()) params.append('search', mealVoucherSearch.trim());
+
+      const res = await axios.get(`${baseUrl}/api/cashier/meal-vouchers?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.data?.success) {
+        setMealVoucherRows(res.data.rows || []);
+        setMealVoucherSummary(
+          res.data.summary || {
+            totalStudents: 0,
+            totalClaims: 0,
+            totalAmount: 0,
+            breakfastCount: 0,
+            lunchCount: 0,
+            dinnerCount: 0
+          }
+        );
+        setMealVoucherTodayCode(res.data.todayCode ?? null);
+      }
+    } catch (err) {
+      console.error('Error fetching meal vouchers:', err);
+    } finally {
+      setIsLoadingMealVouchers(false);
+    }
+  };
+
+  useEffect(() => {
+    let pollInterval;
+    if (activeTab === 'vouchers' && user.role === 'cashierlima') {
+      fetchMealVouchers();
+      pollInterval = setInterval(fetchMealVouchers, 15000);
+    }
+    return () => {
+      if (pollInterval) clearInterval(pollInterval);
+    };
+  }, [
+    activeTab,
+    token,
+    user.role,
+    mealVoucherDateMode,
+    mealVoucherStartDate,
+    mealVoucherEndDate,
+    mealVoucherMealFilter,
+    mealVoucherBatchFilter,
+    mealVoucherSearch
+  ]);
+
+  useEffect(() => {
+    setMealVoucherPage(1);
+  }, [mealVoucherDateMode, mealVoucherStartDate, mealVoucherEndDate, mealVoucherMealFilter, mealVoucherBatchFilter, mealVoucherSearch]);
 
   // Fetch meal registrations for LIMA
   const fetchMealRegistrations = async () => {
@@ -1333,11 +1416,13 @@ export default function CashierPage() {
         <div className="flex space-x-2 overflow-x-auto pb-2 scrollbar-hide">
           {[
             { id: 'generator', icon: KeyIcon, label: 'Generate Code' },
-            { id: 'rewards', icon: GiftIcon, label: 'Rewards' },
-            ...(user.role === 'cashierlima' ? [
-              { id: 'meal-registrations', icon: ClipboardListIcon, label: 'LIMA Meal Registrations' },
-              { id: 'avail-history', icon: ClockIcon, label: 'Avail History' }
-            ] : [])
+            ...(user.role === 'cashierlima'
+              ? [
+                  { id: 'vouchers', icon: TicketIcon, label: 'Vouchers' },
+                  { id: 'meal-registrations', icon: ClipboardListIcon, label: 'LIMA Meal Registrations' },
+                  { id: 'avail-history', icon: ClockIcon, label: 'Avail History' }
+                ]
+              : [{ id: 'rewards', icon: GiftIcon, label: 'Rewards' }])
           ].map(({ id, icon: Icon, label }) => (
             <button
               key={id}
@@ -1533,8 +1618,290 @@ export default function CashierPage() {
           </motion.div>
         )}
 
-        {/* Rewards Tab */}
-        {activeTab === 'rewards' && (
+        {/* Vouchers Tab - Only visible to cashierlima (replaces Rewards) */}
+        {activeTab === 'vouchers' && user.role === 'cashierlima' && (() => {
+          const mealVoucherItemsPerPage = 15;
+          const totalMealVoucherPages = Math.max(1, Math.ceil(mealVoucherRows.length / mealVoucherItemsPerPage));
+          const paginatedMealVouchers = mealVoucherRows.slice(
+            (mealVoucherPage - 1) * mealVoucherItemsPerPage,
+            mealVoucherPage * mealVoucherItemsPerPage
+          );
+
+          const formatClaimTime = (dt) =>
+            dt
+              ? new Date(dt).toLocaleString('en-US', {
+                  timeZone: 'Asia/Manila',
+                  hour: 'numeric',
+                  minute: '2-digit',
+                  hour12: true
+                })
+              : '';
+
+          return (
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="bg-white rounded-2xl shadow-lg p-4 sm:p-6"
+            >
+              {/* Header */}
+              <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-6 gap-4">
+                <div className="flex items-center space-x-3">
+                  <div className="p-2.5 bg-amber-100 rounded-xl">
+                    <TicketIcon className="w-6 h-6 text-amber-600" />
+                  </div>
+                  <div>
+                    <h2 className="text-2xl font-bold text-gray-800">Student Meal Vouchers</h2>
+                    <p className="text-gray-600 text-sm mt-0.5">
+                      Check students' claimed Breakfast (₱75), Lunch (₱100), and Dinner (₱100) vouchers
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {mealVoucherTodayCode !== null && (
+                    <span className="px-3 py-1.5 rounded-lg text-xs font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                      Today's Code: {mealVoucherTodayCode}
+                    </span>
+                  )}
+                  <button
+                    onClick={fetchMealVouchers}
+                    disabled={isLoadingMealVouchers}
+                    className="px-3.5 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50"
+                  >
+                    {isLoadingMealVouchers ? 'Refreshing...' : 'Refresh'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Summary Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
+                  <p className="text-xs font-semibold text-amber-700 uppercase">Breakfast (₱75)</p>
+                  <p className="text-2xl font-bold text-gray-900 mt-1">{mealVoucherSummary.breakfastCount}</p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <p className="text-xs font-semibold text-emerald-700 uppercase">Lunch (₱100)</p>
+                  <p className="text-2xl font-bold text-gray-900 mt-1">{mealVoucherSummary.lunchCount}</p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200">
+                  <p className="text-xs font-semibold text-indigo-700 uppercase">Dinner (₱100)</p>
+                  <p className="text-2xl font-bold text-gray-900 mt-1">{mealVoucherSummary.dinnerCount}</p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200">
+                  <p className="text-xs font-semibold text-gray-600 uppercase">Total Claimed Value</p>
+                  <p className="text-2xl font-bold text-gray-900 mt-1">₱{mealVoucherSummary.totalAmount.toLocaleString()}</p>
+                </div>
+              </div>
+
+              {/* Filters */}
+              <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3 mb-5">
+                <div className="flex flex-wrap items-center gap-1.5 bg-gray-50 p-1.5 rounded-xl border border-gray-200">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMealVoucherDateMode('today');
+                      setMealVoucherStartDate('');
+                      setMealVoucherEndDate('');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                      mealVoucherDateMode === 'today'
+                        ? 'bg-purple-600 text-white shadow-sm'
+                        : 'bg-white hover:bg-gray-100 text-gray-700 border border-gray-200'
+                    }`}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMealVoucherDateMode('all');
+                      setMealVoucherStartDate('');
+                      setMealVoucherEndDate('');
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                      mealVoucherDateMode === 'all'
+                        ? 'bg-purple-600 text-white shadow-sm'
+                        : 'bg-white hover:bg-gray-100 text-gray-700 border border-gray-200'
+                    }`}
+                  >
+                    All Dates
+                  </button>
+                  <div className="flex items-center space-x-1 pl-1">
+                    <span className="text-xs font-medium text-gray-500">From:</span>
+                    <input
+                      type="date"
+                      value={mealVoucherStartDate}
+                      onChange={(e) => {
+                        setMealVoucherStartDate(e.target.value);
+                        setMealVoucherDateMode(e.target.value || mealVoucherEndDate ? 'range' : 'today');
+                      }}
+                      className="px-2 py-1 bg-white border border-gray-200 rounded-lg text-xs focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                    />
+                  </div>
+                  <div className="flex items-center space-x-1">
+                    <span className="text-xs font-medium text-gray-500">To:</span>
+                    <input
+                      type="date"
+                      value={mealVoucherEndDate}
+                      onChange={(e) => {
+                        setMealVoucherEndDate(e.target.value);
+                        setMealVoucherDateMode(mealVoucherStartDate || e.target.value ? 'range' : 'today');
+                      }}
+                      className="px-2 py-1 bg-white border border-gray-200 rounded-lg text-xs focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={mealVoucherMealFilter}
+                    onChange={(e) => setMealVoucherMealFilter(e.target.value)}
+                    className="px-3 py-2 border border-gray-300 rounded-xl text-sm bg-white focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                  >
+                    <option value="">All Meals</option>
+                    <option value="breakfast">Breakfast</option>
+                    <option value="lunch">Lunch</option>
+                    <option value="dinner">Dinner</option>
+                  </select>
+
+                  <select
+                    value={mealVoucherBatchFilter}
+                    onChange={(e) => setMealVoucherBatchFilter(e.target.value)}
+                    className="px-3 py-2 border border-gray-300 rounded-xl text-sm bg-white focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                  >
+                    <option value="">All Batches</option>
+                    <option value="B29">B29</option>
+                    <option value="B31">B31</option>
+                    <option value="B32">B32</option>
+                    <option value="B33">B33</option>
+                  </select>
+
+                  <div className="relative w-full sm:w-60">
+                    <input
+                      type="text"
+                      placeholder="Search AccountID, name, ID..."
+                      value={mealVoucherSearch}
+                      onChange={(e) => setMealVoucherSearch(e.target.value)}
+                      className="w-full px-4 py-2 pl-9 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                    />
+                    <svg className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                    </svg>
+                  </div>
+                </div>
+              </div>
+
+              {/* Table */}
+              <div className="overflow-x-auto rounded-xl border border-gray-200">
+                <table className="min-w-full table-auto">
+                  <thead>
+                    <tr className="bg-gray-50">
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Date</th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Account ID</th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Batch</th>
+                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Student</th>
+                      <th className="px-4 py-3 text-center text-xs font-semibold text-gray-500 uppercase tracking-wider">Breakfast (₱75)</th>
+                      <th className="px-4 py-3 text-center text-xs font-semibold text-gray-500 uppercase tracking-wider">Lunch (₱100)</th>
+                      <th className="px-4 py-3 text-center text-xs font-semibold text-gray-500 uppercase tracking-wider">Dinner (₱100)</th>
+                      <th className="px-4 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {paginatedMealVouchers.map((row) => (
+                      <tr key={row.key} className="hover:bg-gray-50 transition-colors">
+                        <td className="px-4 py-3 whitespace-nowrap text-xs font-semibold text-gray-700">
+                          {row.mealDate}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-sm font-bold text-gray-900">
+                          {row.accountID || '-'}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-700 font-medium">
+                          {row.limaBatch || '-'}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="text-sm font-medium text-gray-900">{row.studentName}</div>
+                          <div className="text-xs text-gray-500">{row.idNumber}</div>
+                        </td>
+                        {['breakfast', 'lunch', 'dinner'].map((mealKey) => {
+                          const cell = row[mealKey];
+                          return (
+                            <td key={mealKey} className="px-4 py-3 whitespace-nowrap text-center">
+                              {cell?.claimed ? (
+                                <div className="inline-flex flex-col items-center">
+                                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-green-100 text-green-800 border border-green-300">
+                                    Claimed
+                                  </span>
+                                  <span className="text-[11px] text-gray-500 mt-0.5">
+                                    {formatClaimTime(cell.claimedAt)}
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-400">
+                                  Not claimed
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })}
+                        <td className="px-4 py-3 whitespace-nowrap text-right text-sm font-bold text-gray-900">
+                          ₱{row.totalAmount}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                {paginatedMealVouchers.length === 0 && (
+                  <div className="text-center py-12">
+                    <p className="text-gray-500 text-sm">
+                      {isLoadingMealVouchers
+                        ? 'Loading voucher history...'
+                        : 'No claimed vouchers found for the selected filters.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Pagination */}
+              {totalMealVoucherPages > 1 && (
+                <div className="flex justify-center items-center mt-6 space-x-4">
+                  <button
+                    onClick={() => setMealVoucherPage(Math.max(1, mealVoucherPage - 1))}
+                    disabled={mealVoucherPage === 1}
+                    className={`p-2 rounded-lg transition-colors ${
+                      mealVoucherPage === 1
+                        ? 'text-gray-400 cursor-not-allowed'
+                        : 'text-gray-700 hover:bg-gray-100'
+                    }`}
+                  >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" />
+                    </svg>
+                  </button>
+                  <span className="text-gray-700 font-medium text-sm">
+                    Page {mealVoucherPage} of {totalMealVoucherPages}
+                  </span>
+                  <button
+                    onClick={() => setMealVoucherPage(Math.min(totalMealVoucherPages, mealVoucherPage + 1))}
+                    disabled={mealVoucherPage === totalMealVoucherPages}
+                    className={`p-2 rounded-lg transition-colors ${
+                      mealVoucherPage === totalMealVoucherPages
+                        ? 'text-gray-400 cursor-not-allowed'
+                        : 'text-gray-700 hover:bg-gray-100'
+                    }`}
+                  >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
+                    </svg>
+                  </button>
+                </div>
+              )}
+            </motion.div>
+          );
+        })()}
+
+        {/* Rewards Tab (non-LIMA cashiers) */}
+        {activeTab === 'rewards' && user.role !== 'cashierlima' && (
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}

@@ -5,8 +5,8 @@ import ClaimedReward from '../models/ClaimedReward.js';
 import User from '../models/User.js';
 import MealRegistration from '../models/MealRegistration.js';
 import AvailHistory from '../models/AvailHistory.js';
-import Voucher from '../models/Voucher.js';
-import { syncTodayBreakfastVouchers, getTodayBreakfastVoucherWindow } from '../utils/breakfastVoucherService.js';
+import MealVoucherClaim from '../models/MealVoucherClaim.js';
+import { getTodayBreakfastVoucherWindow } from '../utils/breakfastVoucherService.js';
 import bcrypt from 'bcryptjs';
 
 export const setLimaBatch = async (req, res) => {
@@ -562,55 +562,66 @@ export const getMealRegistration = async (req, res) => {
 };
 
 
+// ---------------------------------------------------------------------------
+// Daily Meal Vouchers (Breakfast ₱75 / Lunch ₱100 / Dinner ₱100)
+// Every LIMA student gets all three vouchers each meal day (5 AM–5 AM PH).
+// Vouchers reset daily, so nothing needs to "expire" – only claims are stored.
+// A claim must be confirmed by the cashier typing the daily code, which is the
+// day-of-month of the current PH meal day (e.g. Dec 23 -> 23). It is verified
+// on the server only; the client never knows the code.
+// ---------------------------------------------------------------------------
+const MEAL_VOUCHERS = [
+  { mealType: 'breakfast', title: 'Breakfast', amount: 75 },
+  { mealType: 'lunch', title: 'Lunch', amount: 100 },
+  { mealType: 'dinner', title: 'Dinner', amount: 100 }
+];
+
+const VOUCHER_MAX_WRONG_ATTEMPTS = 3;
+const VOUCHER_LOCK_MS = 5 * 60 * 1000;
+const voucherCodeAttempts = new Map(); // userId -> { count, lockUntil }
+
+const getVoucherDailyCode = (mealDate) => Number(String(mealDate).slice(8, 10));
+
 export const getStudentVouchers = async (req, res) => {
   try {
     const user = req.user;
     if (user.university !== 'lima') {
       return res.status(403).json({
-        message: 'Breakfast vouchers are only available for LIMA students'
+        message: 'Vouchers are only available for LIMA students'
       });
     }
 
-    await syncTodayBreakfastVouchers();
-    const windowInfo = getTodayBreakfastVoucherWindow();
+    const { mealDate } = getTodayBreakfastVoucherWindow();
 
-    // Check if student availed breakfast today
-    const bfHistory = await AvailHistory.findOne({
-      idNumber: user.idNumber,
-      mealType: 'breakfast',
-      $or: [
-        { registrationDate: { $gte: windowInfo.windowStartUTC, $lt: windowInfo.windowEndUTC } },
-        { availedAt: { $gte: windowInfo.windowStartUTC, $lt: windowInfo.windowEndUTC } }
-      ]
-    }).lean();
-
-    const todayVoucher = await Voucher.findOne({
-      idNumber: user.idNumber,
-      mealDate: windowInfo.mealDate,
-      voucherType: 'unclaimed_breakfast'
-    }).lean();
-
-    // Fetch all vouchers for history & filtering
-    const allVouchers = await Voucher.find({
-      idNumber: user.idNumber,
-      voucherType: 'unclaimed_breakfast'
-    })
-      .sort({ mealDate: -1, createdAt: -1 })
+    const claims = await MealVoucherClaim.find({ idNumber: user.idNumber })
+      .sort({ mealDate: -1, claimedAt: -1 })
+      .limit(120)
       .lean();
+
+    const todayClaims = claims.filter((c) => c.mealDate === mealDate);
+
+    const vouchers = MEAL_VOUCHERS.map((v) => {
+      const claim = todayClaims.find((c) => c.mealType === v.mealType);
+      return {
+        ...v,
+        status: claim ? 'claimed' : 'available',
+        claimedAt: claim ? claim.claimedAt : null
+      };
+    });
 
     res.json({
       success: true,
-      todayVoucher: todayVoucher || null,
-      allVouchers: allVouchers || [],
-      breakfastAvailedToday: !!bfHistory,
-      windowInfo: {
-        mealDate: windowInfo.mealDate,
-        breakfastCutoffUTC: windowInfo.breakfastCutoffUTC,
-        voucherExpiryUTC: windowInfo.voucherExpiryUTC,
-        isAfterBreakfastCutoff: windowInfo.isAfterBreakfastCutoff,
-        isBeforeVoucherExpiry: windowInfo.isBeforeVoucherExpiry,
-        isClaimWindowOpen: windowInfo.isClaimWindowOpen
-      }
+      mealDate,
+      vouchers,
+      totalAmount: MEAL_VOUCHERS.reduce((sum, v) => sum + v.amount, 0),
+      claimedAmount: todayClaims.reduce((sum, c) => sum + (c.amount || 0), 0),
+      history: claims.map((c) => ({
+        _id: c._id,
+        mealDate: c.mealDate,
+        mealType: c.mealType,
+        amount: c.amount,
+        claimedAt: c.claimedAt
+      }))
     });
   } catch (error) {
     console.error('Error fetching student vouchers:', error);
@@ -619,7 +630,91 @@ export const getStudentVouchers = async (req, res) => {
 };
 
 export const claimStudentVoucher = async (req, res) => {
-  return res.status(410).json({
-    message: 'Late breakfast vouchers are disabled. You can claim breakfast anytime in Meal Registration.'
-  });
+  try {
+    const user = req.user;
+    if (user.university !== 'lima') {
+      return res.status(403).json({
+        message: 'Vouchers are only available for LIMA students'
+      });
+    }
+
+    const { mealType, code } = req.body || {};
+    const voucher = MEAL_VOUCHERS.find((v) => v.mealType === mealType);
+    if (!voucher) {
+      return res.status(400).json({ message: 'Invalid voucher. Must be breakfast, lunch, or dinner.' });
+    }
+
+    const codeStr = String(code ?? '').trim();
+    if (!/^\d{1,2}$/.test(codeStr)) {
+      return res.status(400).json({ message: 'Please enter the 1 or 2 digit code from the cashier.' });
+    }
+
+    const { mealDate } = getTodayBreakfastVoucherWindow();
+
+    // Already claimed today? (checked first so it never burns a code attempt)
+    const existing = await MealVoucherClaim.findOne({ idNumber: user.idNumber, mealDate, mealType }).lean();
+    if (existing) {
+      return res.status(400).json({ message: `Your ${voucher.title} voucher has already been claimed today.` });
+    }
+
+    // Brute-force protection: lock after repeated wrong codes
+    const attemptKey = String(user._id || user.idNumber);
+    const attempts = voucherCodeAttempts.get(attemptKey) || { count: 0, lockUntil: 0 };
+    if (attempts.lockUntil && attempts.lockUntil > Date.now()) {
+      const mins = Math.ceil((attempts.lockUntil - Date.now()) / 60000);
+      return res.status(429).json({
+        message: `Too many wrong codes. Please try again in ${mins} minute${mins === 1 ? '' : 's'}.`
+      });
+    }
+
+    if (Number(codeStr) !== getVoucherDailyCode(mealDate)) {
+      const count = (attempts.lockUntil && attempts.lockUntil <= Date.now() ? 0 : attempts.count) + 1;
+      if (count >= VOUCHER_MAX_WRONG_ATTEMPTS) {
+        voucherCodeAttempts.set(attemptKey, { count: 0, lockUntil: Date.now() + VOUCHER_LOCK_MS });
+        return res.status(429).json({
+          message: 'Too many wrong codes. Voucher claiming is locked for 5 minutes.'
+        });
+      }
+      voucherCodeAttempts.set(attemptKey, { count, lockUntil: 0 });
+      const left = VOUCHER_MAX_WRONG_ATTEMPTS - count;
+      return res.status(400).json({
+        message: `Incorrect code. ${left} attempt${left === 1 ? '' : 's'} left.`
+      });
+    }
+
+    voucherCodeAttempts.delete(attemptKey);
+
+    let claim;
+    try {
+      claim = await MealVoucherClaim.create({
+        idNumber: user.idNumber,
+        accountID: user.accountID || null,
+        limaBatch: user.limaBatch || null,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        mealDate,
+        mealType: voucher.mealType,
+        amount: voucher.amount
+      });
+    } catch (err) {
+      if (err?.code === 11000) {
+        return res.status(400).json({ message: `Your ${voucher.title} voucher has already been claimed today.` });
+      }
+      throw err;
+    }
+
+    res.json({
+      success: true,
+      message: `${voucher.title} voucher (₱${voucher.amount}) claimed successfully!`,
+      claim: {
+        mealType: claim.mealType,
+        amount: claim.amount,
+        mealDate: claim.mealDate,
+        claimedAt: claim.claimedAt
+      }
+    });
+  } catch (error) {
+    console.error('Error claiming student voucher:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
 };
